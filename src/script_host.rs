@@ -143,6 +143,12 @@ struct Shared {
     busy_since: Option<Instant>,
     /// The script's variables, while they're watched.
     state: Option<StateSnapshot>,
+    /// Setting and binding edits sent but not handled yet. Until they are,
+    /// the script thread's snapshots predate them, so publishing keeps the
+    /// app's copy of settings and actions (which already shows them):
+    /// otherwise a frame drawn in between puts the old value back, and a
+    /// text setting loses the letters typed meanwhile (#427).
+    edits_in_flight: usize,
 }
 
 /// The way to the script thread, shared by the app's side and the frame
@@ -449,16 +455,24 @@ impl ScriptHost {
     /// A value changed in the Settings window (saved to the script's sidecar).
     pub fn set_setting(&self, key: String, value: SettingValue) {
         // Shown right away, not a frame later, so the widget doesn't jump.
-        if let Some(d) = self.status().status.settings.iter_mut().find(|d| d.key == key) {
-            d.value = value.clone();
+        {
+            let mut shared = self.status();
+            shared.edits_in_flight += 1;
+            if let Some(d) = shared.status.settings.iter_mut().find(|d| d.key == key) {
+                d.value = value.clone();
+            }
         }
         self.send(Message::SetSetting { key, value });
     }
 
     /// Rebind action `index` (from `actions()`), and save it.
     pub fn set_action_bindings(&self, index: usize, bindings: Vec<Binding>) {
-        if let Some(action) = self.status().status.actions.get_mut(index) {
-            action.bindings = bindings.clone();
+        {
+            let mut shared = self.status();
+            shared.edits_in_flight += 1;
+            if let Some(action) = shared.status.actions.get_mut(index) {
+                action.bindings = bindings.clone();
+            }
         }
         self.send(Message::SetActionBindings { index, bindings });
     }
@@ -583,6 +597,7 @@ impl Worker {
                 Message::Frame(request) => (Some((request.width, request.height)), request.wake),
                 _ => (None, true),
             };
+            let edit = matches!(message, Message::SetSetting { .. } | Message::SetActionBindings { .. });
             let outcome = panic::catch_unwind(AssertUnwindSafe(|| handle(&mut visualizer, message)));
             let done = match outcome {
                 Ok(done) => done,
@@ -600,6 +615,10 @@ impl Worker {
                     })
                 }
             };
+            if edit {
+                let mut shared = lock(&self.shared);
+                shared.edits_in_flight = shared.edits_in_flight.saturating_sub(1);
+            }
             self.publish(&visualizer);
             if let Some(done) = done {
                 let _ = self.frames.send(done);
@@ -639,7 +658,12 @@ impl Worker {
         };
         let mut shared = lock(&self.shared);
         let log = log.unwrap_or_else(|| std::mem::take(&mut shared.status.log));
-        shared.status = ScriptStatus { log, ..status };
+        let mut status = ScriptStatus { log, ..status };
+        if shared.edits_in_flight > 0 {
+            status.settings = std::mem::take(&mut shared.status.settings);
+            status.actions = std::mem::take(&mut shared.status.actions);
+        }
+        shared.status = status;
         shared.busy_since = None;
         if state.is_some() {
             shared.state = state;
@@ -760,6 +784,28 @@ mod tests {
         host.set_source("function render(".into(), None);
         draw(&mut pipe);
         assert!(host.error().is_some_and(|e| e.contains("compile") || e.contains("expected")), "{:?}", host.error());
+    }
+
+    /// A frame drawn between an edit and its handling doesn't put the old
+    /// value back (#427: typing in a text setting lost letters).
+    #[test]
+    fn frames_in_between_keep_unhandled_edits() {
+        let script = "local s = setting_string('s', '')\nfunction render() local n = 0 for i = 1, 20000000 do n = n + i end end";
+        let mut host = ScriptHost::spawn(script.to_string(), None, 44_100);
+        let mut pipe = host.take_pipe();
+        draw(&mut pipe);
+        // Typed while two frames are queued: the first one's snapshot comes
+        // out while the second draws, before the edit is handled.
+        pipe.request_frame(request(4, 3));
+        pipe.request_frame(request(4, 3));
+        host.set_setting("s".into(), SettingValue::String("a".into()));
+        pipe.take_frame(Duration::from_secs(5)).expect("a frame");
+        assert!(matches!(&host.settings()[0].value, SettingValue::String(v) if v == "a"), "{:?}", host.settings()[0].value);
+        // Once handled, the script thread's own value shows.
+        draw(&mut pipe); // (the second frame's)
+        draw(&mut pipe);
+        assert!(matches!(&host.settings()[0].value, SettingValue::String(v) if v == "a"));
+        assert_eq!(lock(&host.shared).edits_in_flight, 0);
     }
 
     #[test]
