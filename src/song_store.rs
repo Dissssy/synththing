@@ -963,6 +963,21 @@ impl SongStore {
         self.save_stats();
     }
 
+    /// Count the songs `others`' plays and skips as song `keep`'s, on
+    /// device `device` (`PlayStats::absorb`): whether any had counts.
+    pub fn merge_stats(&mut self, keep: &str, others: &[String], device: &str) -> bool {
+        let mut any = false;
+        for other in others.iter().filter(|k| *k != keep) {
+            if self.stats.counts.contains_key(other) || self.stats.resets.contains_key(other) {
+                any |= Arc::make_mut(&mut self.stats).absorb(keep, other, device);
+            }
+        }
+        if any {
+            self.save_stats();
+        }
+        any
+    }
+
     /// Start counting the songs `keys` again: whether any had counts.
     pub fn reset_stats(&mut self, keys: &[String]) -> bool {
         let now = crate::settings_sync::now();
