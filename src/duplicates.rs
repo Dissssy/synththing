@@ -158,6 +158,9 @@ pub struct Merged {
     pub online: Option<Online>,
     /// Where it was left, if it remembers none.
     pub position: Option<f64>,
+    /// When an older copy came in, and when it did: it's the older one
+    /// upgraded (`Song::upgraded`).
+    pub upgraded: Option<(i64, i64)>,
 }
 
 /// What `keep` gets from `others` (the better first wins where they
@@ -184,6 +187,12 @@ pub fn merge(store: &SongStore, keep: &str, others: &[String]) -> Merged {
         edits: edits.into_iter().map(|(field, text)| (keep.to_string(), field, Some(text))).collect(),
         online: online(kept, &others),
         position: if kept.position.is_some() { None } else { others.iter().find_map(|o| o.position) },
+        upgraded: others
+            .iter()
+            .map(|o| o.imported)
+            .filter(|&at| at > 0 && at < kept.imported)
+            .min()
+            .map(|imported| (imported, kept.upgraded.unwrap_or(kept.imported))),
     }
 }
 
@@ -326,6 +335,16 @@ mod tests {
         assert_eq!(merged.edits, [(keep.clone(), Field::Title, Some("Fixed".into()))], "its own genre stays");
         assert_eq!(merged.online.and_then(|o| o.release), Some("rel".into()));
         assert_eq!(merged.position, Some(12.0));
+        assert_eq!(merged.upgraded, None, "both came in at 0");
+    }
+
+    #[test]
+    fn a_newer_copy_kept_is_the_older_one_upgraded() {
+        let old = Song { imported: 100, ..song("A.opus", "r1", Meta::default()) };
+        let new = Song { imported: 500, ..song("A.flac", "r1", Meta { lossless: true, ..Meta::default() }) };
+        let store = store("upgraded", vec![("a", new), ("b", old)]);
+        assert_eq!(merge(&store, &key_of("a"), &[key_of("b")]).upgraded, Some((100, 500)));
+        assert_eq!(merge(&store, &key_of("b"), &[key_of("a")]).upgraded, None, "the older one kept is as it was");
     }
 
     #[test]

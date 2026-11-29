@@ -56,8 +56,10 @@ pub enum Field {
     BitRate,
     /// Hz.
     SampleRate,
-    /// When it came into the library (Unix seconds).
+    /// When it came into the library (Unix seconds): its first copy.
     Imported,
+    /// When the copy it is came in, if it took an older one's place.
+    Upgraded,
     Tag,
     Starred,
     /// Its album's songs are by various artists: it's filed under
@@ -196,6 +198,7 @@ pub const FIELDS: &[Def] = &[
     def(Field::BitRate, "bit_rate", "Bit rate (kbps)", Kind::Number, true, 64.0, false, &[], false),
     def(Field::SampleRate, "sample_rate", "Sample rate", Kind::Number, true, 80.0, true, &[], false),
     def(Field::Imported, "imported", "Date added", Kind::Date, true, 96.0, true, &[], false),
+    def(Field::Upgraded, "upgraded", "Upgraded", Kind::Date, true, 96.0, true, &[], false),
     def(Field::Tag, "tag", "Tag", Kind::Tag, true, 0.0, false, &[], false),
     def(Field::Starred, "starred", "Starred", Kind::Flag, true, 0.0, false, &[], false),
     def(Field::Compilation, "compilation", "Compilation", Kind::Flag, true, 0.0, false, &[], true),
@@ -338,6 +341,7 @@ pub struct Facts<'a> {
     /// What's been read of it here, for what only that knows.
     pub info: Option<&'a SongInfo>,
     pub imported: Option<i64>,
+    pub upgraded: Option<i64>,
     /// Its tags, by ID.
     pub tags: &'a [String],
     /// What the user says of it over what its file does.
@@ -360,7 +364,7 @@ pub type Edits = BTreeMap<Field, String>;
 impl<'a> Facts<'a> {
     /// A song in the library, as every device knows it.
     pub fn of(song: &'a song_store::Song) -> Self {
-        Self { file_name: &song.name, meta: song.meta.as_ref(), info: None, imported: Some(song.imported), tags: &song.tags, edits: Some(&song.edits), added_by: song.added_by.as_deref(), online: song.online.as_ref(), stats: None, loudness: song.loudness.as_ref() }
+        Self { file_name: &song.name, meta: song.meta.as_ref(), info: None, imported: Some(song.imported), upgraded: song.upgraded, tags: &song.tags, edits: Some(&song.edits), added_by: song.added_by.as_deref(), online: song.online.as_ref(), stats: None, loudness: song.loudness.as_ref() }
     }
 
     /// What the song's edits say `field` is, if they do.
@@ -432,6 +436,7 @@ impl<'a> Facts<'a> {
             Field::BitRate if !self.is_midi() => meta.filter(|m| m.size > 0).and_then(|m| Some(m.size as f64 * 8.0 / m.length.filter(|&l| l > 0.0)? / 1000.0)),
             Field::SampleRate => meta?.sample_rate.map(f64::from),
             Field::Imported => self.imported.map(|secs| secs as f64),
+            Field::Upgraded => self.upgraded.map(|secs| secs as f64),
             Field::Loudness => self.loudness().map(|l| f64::from(l.lufs)),
             Field::Plays => self.stats.map(|s| f64::from(s.plays)),
             Field::Skips => self.stats.map(|s| f64::from(s.skips)),
@@ -526,7 +531,7 @@ impl<'a> Facts<'a> {
                     Field::BitRate => format!("{n:.0}"),
                     Field::SampleRate => format!("{} kHz", n / 1000.0),
                     Field::Loudness => format!("{n:.1}"),
-                    Field::Imported | Field::LastPlayed | Field::LastSkipped => date(n as i64),
+                    Field::Imported | Field::Upgraded | Field::LastPlayed | Field::LastSkipped => date(n as i64),
                     // (None yet shows as nothing, but sorts as none.)
                     Field::Plays | Field::Skips if n == 0.0 => String::new(),
                     _ => format!("{n}"),
@@ -665,7 +670,7 @@ mod tests {
     fn facts_give_each_field() {
         let meta = Meta { title: Some(" Song ".into()), artist: Some(String::new()), track: Some(3), length: Some(83.0), size: 4_200_000, ..Meta::default() };
         let tags = vec![STARRED.to_string()];
-        let facts = Facts { file_name: "03 Song.MP3", meta: Some(&meta), info: None, imported: Some(86_400), tags: &tags, edits: None, added_by: None, online: None, stats: None, loudness: None };
+        let facts = Facts { file_name: "03 Song.MP3", meta: Some(&meta), info: None, imported: Some(86_400), upgraded: None, tags: &tags, edits: None, added_by: None, online: None, stats: None, loudness: None };
         assert_eq!(facts.text(Field::Title).as_deref(), Some("Song"));
         assert_eq!(facts.text(Field::Artist), None, "empty is none");
         assert_eq!(facts.text(Field::FileName).as_deref(), Some("03 Song"));

@@ -104,6 +104,10 @@ pub struct Song {
     /// When it came in (Unix seconds).
     #[serde(default)]
     pub imported: i64,
+    /// When the copy it is came in, if it took the place of an older one
+    /// (merged duplicates: `imported` is the older one's).
+    #[serde(rename = "up", default, skip_serializing_if = "Option::is_none")]
+    pub upgraded: Option<i64>,
     /// Its tags, by ID (`SongStore::tags`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tags: Vec<String>,
@@ -927,6 +931,18 @@ impl SongStore {
             && let Some(song) = Arc::make_mut(&mut self.songs).get_mut(key)
         {
             song.position = position;
+            self.save();
+        }
+    }
+
+    /// Note that the song at `key` takes the place of an older copy: it
+    /// was added `imported` (the older one's), and upgraded `upgraded`.
+    pub fn set_upgraded(&mut self, key: &str, imported: i64, upgraded: i64) {
+        if self.songs.get(key).is_some_and(|song| (song.imported, song.upgraded) != (imported, Some(upgraded)))
+            && let Some(song) = Arc::make_mut(&mut self.songs).get_mut(key)
+        {
+            song.imported = imported;
+            song.upgraded = Some(upgraded);
             self.save();
         }
     }

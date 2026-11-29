@@ -128,6 +128,9 @@ impl App {
         if merged.position.is_some() {
             self.songs.set_position(keep, merged.position);
         }
+        if let Some((imported, upgraded)) = merged.upgraded {
+            self.songs.set_upgraded(keep, imported, upgraded);
+        }
         for other in others {
             crate::lyrics::carry(other, keep);
         }
