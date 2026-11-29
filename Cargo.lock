@@ -6199,7 +6199,7 @@ dependencies = [
 
 [[package]]
 name = "synththing"
-version = "2.12.1"
+version = "2.13.0"
 dependencies = [
  "ab_glyph_rasterizer",
  "android-activity",

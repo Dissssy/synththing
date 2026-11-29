@@ -2,6 +2,22 @@
 
 What changed in each version of synththing, newest first. The app shows the new parts after an update (and all of it under Help > Changelog...). Changes not released yet are in `changelog.d/`.
 
+## 2.13.0 (2026-11-29)
+
+### Added
+- Songs: a new Upgraded date (a column, a smart playlist rule, and `upgraded:` in search) says when a merged song's better copy came in.
+- Themes: share any theme as a code. The share button copies the theme as text to send to someone, and the import button takes a pasted code and adds that theme to yours (renamed if you already have one by that name).
+- `synththing theme-shot <code>` draws a theme's editor and preview, full height, to a png without opening the app, for trying out themes.
+
+### Changed
+- Android: a script's Controls window says controllers don't work on Android, instead of looking for one that never shows up.
+- Clean up: merging duplicates now carries their play and skip counts and when they were last played onto the copy kept, along with lyrics kept for them, the LRCLIB lyrics and album art picked for their match, and their places in the queue. Upgrading a song to a better copy no longer starts its counts from nothing, and it keeps the older copy's Date added.
+
+### Fixed
+- Play counts of songs removed from every device are now cleared from sync too, instead of coming back with the next sync.
+- The log no longer fills with "overflow" warnings when a desktop switches to the mobile layout, or when the window or phone turns or resizes: only frames drawn for the screen as it is now are checked.
+- Windows: the main window brought back from the tray after the mini player was put away has its taskbar button again, shows in Alt+Tab, and can be moved.
+
 ## 2.12.1 (2026-11-17)
 
 ### Added
