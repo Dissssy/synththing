@@ -1113,6 +1113,8 @@ impl DeviceSync {
                 if let Some(library) = library {
                     self.libraries_taken += 1;
                     if song_sync::apply_library(here.songs, library) {
+                        // (The songs forgotten took their play stats.)
+                        self.stats_changed(here.songs);
                         self.reports.push(Report::LibraryChanged);
                     }
                 }
@@ -1516,7 +1518,9 @@ impl DeviceSync {
     /// Clear the songs no device has from the library, on every device.
     pub fn clear_unheld(&mut self, store: &mut SongStore) {
         let keys = std::mem::take(&mut self.unheld);
-        store.forget_absent(keys.iter().map(String::as_str));
+        if store.forget_absent(keys.iter().map(String::as_str)) {
+            self.stats_changed(store);
+        }
         self.ask_worker(songs::Request::Clear(keys));
     }
 

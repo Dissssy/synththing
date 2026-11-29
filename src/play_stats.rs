@@ -156,6 +156,23 @@ impl PlayStats {
         had
     }
 
+    /// Count song `from`'s plays and skips as song `into`'s, on device
+    /// `device` (where only it writes), and drop `from`'s: what a
+    /// duplicate merged onto the copy kept brings. Whether it had any.
+    pub fn absorb(&mut self, into: &str, from: &str, device: &str) -> bool {
+        let moved = self.totals(from);
+        let had = self.counts.contains_key(from) || self.resets.contains_key(from);
+        self.forget(from);
+        if moved != Totals::default() {
+            let counts = self.own(into, device);
+            counts.plays += moved.plays;
+            counts.skips += moved.skips;
+            counts.last_played = counts.last_played.max(moved.last_played);
+            counts.last_skipped = counts.last_skipped.max(moved.last_skipped);
+        }
+        had
+    }
+
     /// Drop song `key`'s counts (it's gone from the library).
     pub fn forget(&mut self, key: &str) {
         self.counts.remove(key);
@@ -288,6 +305,23 @@ mod tests {
         stats.played("a", "pc", 70);
         assert_eq!(stats.totals("a"), Totals { plays: 1, last_played: Some(70), ..Totals::default() }, "the phone's old count stays out");
         assert_eq!(stats.counts["a"]["pc"].since, 50);
+    }
+
+    #[test]
+    fn a_duplicate_brings_its_counts_once() {
+        let mut stats = PlayStats::default();
+        stats.played("keep", "pc", 10);
+        stats.played("copy", "pc", 5);
+        stats.played("copy", "phone", 40);
+        stats.skipped("copy", "phone", 30);
+        stats.played("old", "pc", 1);
+        stats.reset("old", 2);
+        assert!(stats.absorb("keep", "copy", "phone"));
+        assert!(stats.absorb("keep", "old", "phone"), "reset, so nothing to bring, but forgotten");
+        assert_eq!(stats.totals("keep"), Totals { plays: 3, skips: 1, last_played: Some(40), last_skipped: Some(30) });
+        assert!(!stats.counts.contains_key("copy") && !stats.resets.contains_key("old"));
+        assert!(!stats.absorb("keep", "copy", "phone"), "already merged");
+        assert_eq!(stats.totals("keep").plays, 3);
     }
 
     #[test]

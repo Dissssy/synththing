@@ -249,6 +249,15 @@ pub fn import(file: &Path, key: &str) {
     }
 }
 
+/// Keep song `from`'s lyrics as song `to`'s, unless it has some: what a
+/// duplicate merged onto the copy kept brings.
+pub fn carry(from: &str, to: &str) {
+    let (Some(from), Some(to)) = (stored(from), stored(to)) else { return };
+    if from.is_file() && !to.exists() && let Err(e) = std::fs::rename(&from, &to) {
+        log::warn!("couldn't keep the lyrics in {}: {e}", from.display());
+    }
+}
+
 /// Forget the song `key`'s lyrics, as it leaves the library.
 pub fn forget(key: &str) {
     if let Some(path) = stored(key) {

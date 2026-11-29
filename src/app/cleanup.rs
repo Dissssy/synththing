@@ -112,8 +112,10 @@ impl Rows {
 impl App {
     /// Make the song `keep` stand in for its duplicates `others`, before
     /// they're removed: it gets what they have that it lacks
-    /// (`duplicates::merge`), and their places in playlists and in sets
-    /// that play together (a playlist with it already loses theirs).
+    /// (`duplicates::merge`, and lyrics kept here), their plays and skips
+    /// (counted once: theirs go), and their places in playlists, the queue
+    /// and sets that play together (a playlist with it already loses
+    /// theirs).
     fn merge_duplicates(&mut self, keep: &str, others: &[String]) {
         let merged = duplicates::merge(&self.songs, keep, others);
         if let Some(tags) = merged.tags {
@@ -125,6 +127,15 @@ impl App {
         }
         if merged.position.is_some() {
             self.songs.set_position(keep, merged.position);
+        }
+        if let Some((imported, upgraded)) = merged.upgraded {
+            self.songs.set_upgraded(keep, imported, upgraded);
+        }
+        for other in others {
+            crate::lyrics::carry(other, keep);
+        }
+        if self.songs.merge_stats(keep, others, &crate::device::Device::load().id) {
+            self.stats_changed();
         }
         let sets: Vec<(String, Vec<String>)> = self
             .songs
@@ -138,6 +149,9 @@ impl App {
         }
         let kept = self.songs.path(keep);
         let gone: Vec<PathBuf> = others.iter().map(|k| self.songs.path(k)).collect();
+        for queued in self.queue.iter_mut().filter(|p| gone.contains(p)) {
+            queued.clone_from(&kept);
+        }
         for list in 0..self.playlists.lists.len() {
             let playlist = &mut self.playlists.lists[list].playlist;
             if playlist.smart.is_some() || !playlist.entries.iter().any(|e| gone.contains(&e.path)) {

@@ -367,6 +367,8 @@ impl App {
                     self.status = format!("Couldn't remove a song: {e:#}");
                 }
             }
+            // (Those removed everywhere took their play stats.)
+            self.stats_changed();
             self.refresh_missing();
             self.song_list.clear_selection();
             if self.status.is_empty() || !self.status.starts_with("Couldn't") {

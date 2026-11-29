@@ -153,10 +153,14 @@ pub struct Merged {
     pub tags: Option<Vec<String>>,
     /// Edits of fields it hasn't edited, as `SongStore::edit` takes them.
     pub edits: Vec<(String, Field, Option<String>)>,
-    /// A match, if it has none.
+    /// A match, if it has none; or, to its own, the lyrics and art picked
+    /// for another's where it has none.
     pub online: Option<Online>,
     /// Where it was left, if it remembers none.
     pub position: Option<f64>,
+    /// When an older copy came in, and when it did: it's the older one
+    /// upgraded (`Song::upgraded`).
+    pub upgraded: Option<(i64, i64)>,
 }
 
 /// What `keep` gets from `others` (the better first wins where they
@@ -181,19 +185,32 @@ pub fn merge(store: &SongStore, keep: &str, others: &[String]) -> Merged {
     Merged {
         tags: (tags.len() > kept.tags.len()).then_some(tags),
         edits: edits.into_iter().map(|(field, text)| (keep.to_string(), field, Some(text))).collect(),
-        online: if kept.online.as_ref().is_some_and(|o| o.release.is_some()) {
-            None
-        } else {
-            others.iter().find_map(|o| o.online.clone().filter(|o| o.release.is_some()))
-        },
+        online: online(kept, &others),
         position: if kept.position.is_some() { None } else { others.iter().find_map(|o| o.position) },
+        upgraded: others
+            .iter()
+            .map(|o| o.imported)
+            .filter(|&at| at > 0 && at < kept.imported)
+            .min()
+            .map(|imported| (imported, kept.upgraded.unwrap_or(kept.imported))),
     }
+}
+
+/// The match `kept` gets from `others` (`Merged::online`), if any.
+fn online(kept: &Song, others: &[&Song]) -> Option<Online> {
+    let matched = || others.iter().filter_map(|o| o.online.as_ref()).filter(|o| o.release.is_some());
+    let Some(own) = kept.online.as_ref().filter(|o| o.release.is_some()) else {
+        return matched().next().cloned();
+    };
+    let lyrics = own.lyrics.or_else(|| matched().find_map(|o| o.lyrics));
+    let art = own.art.clone().or_else(|| matched().find_map(|o| o.art.clone()));
+    (lyrics != own.lyrics || art != own.art).then(|| Online { lyrics, art, ..own.clone() })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::song_store::{self, STARRED};
+    use crate::song_store::{self, Art, STARRED};
 
     fn song(name: &str, recording: &str, meta: Meta) -> Song {
         Song {
@@ -318,5 +335,33 @@ mod tests {
         assert_eq!(merged.edits, [(keep.clone(), Field::Title, Some("Fixed".into()))], "its own genre stays");
         assert_eq!(merged.online.and_then(|o| o.release), Some("rel".into()));
         assert_eq!(merged.position, Some(12.0));
+        assert_eq!(merged.upgraded, None, "both came in at 0");
+    }
+
+    #[test]
+    fn a_newer_copy_kept_is_the_older_one_upgraded() {
+        let old = Song { imported: 100, ..song("A.opus", "r1", Meta::default()) };
+        let new = Song { imported: 500, ..song("A.flac", "r1", Meta { lossless: true, ..Meta::default() }) };
+        let store = store("upgraded", vec![("a", new), ("b", old)]);
+        assert_eq!(merge(&store, &key_of("a"), &[key_of("b")]).upgraded, Some((100, 500)));
+        assert_eq!(merge(&store, &key_of("b"), &[key_of("a")]).upgraded, None, "the older one kept is as it was");
+    }
+
+    #[test]
+    fn a_matched_keeper_gets_the_lyrics_and_art_picked_for_another() {
+        let mut youtube = song("A.opus", "r1", Meta::default());
+        youtube.online = Some(Online { release: Some("single".into()), lyrics: Some(7), art: Some(Art::Url("pic".into())), ..Online::default() });
+        let mut flac = song("A.flac", "r1", Meta { lossless: true, ..Meta::default() });
+        flac.online = Some(Online { release: Some("album".into()), art: Some(Art::Files), ..Online::default() });
+        let store = store("online", vec![("a", flac), ("b", youtube)]);
+        let online = merge(&store, &key_of("a"), &[key_of("b")]).online.unwrap();
+        assert_eq!((online.release.as_deref(), online.lyrics, online.art), (Some("album"), Some(7), Some(Art::Files)), "its own match and art stay");
+        let store = store_of_two_alike();
+        assert_eq!(merge(&store, &key_of("a"), &[key_of("b")]).online, None, "nothing to add");
+    }
+
+    fn store_of_two_alike() -> SongStore {
+        let matched = |name: &str| Song { online: Some(Online { release: Some("album".into()), ..Online::default() }), ..song(name, "r1", Meta::default()) };
+        store("alike", vec![("a", matched("A.flac")), ("b", matched("A.mp3"))])
     }
 }

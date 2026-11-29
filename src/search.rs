@@ -26,7 +26,7 @@ pub const HELP: &str = "Search for words (fuzzy), \"a phrase\" (past case and pu
     \u{2003}artist:bonno or artist:'daft pk' (fuzzy), artist:\"daft punk\" (the whole name), artist:^\"Daft Punk\" (exactly)\n\
     year: track: disc: length: size: plays: skips:  (5, >5, <5, >=5, <=5, 1..9, 5.., ..9)\n\
     \u{2003}length:>6m or >6:00 (a bare number is minutes), size:>1.2gb (bare: MB), year:90s\n\
-    added:30d (12h, 2w, 6mo, 1y), added:2026-10 (that month), added:>=2026-01-01; played: and skipped: (when last) the same\n\
+    added:30d (12h, 2w, 6mo, 1y), added:2026-10 (that month), added:>=2026-01-01; upgraded:, played: and skipped: (when last) the same\n\
     \u{2003}compare with another field of the same kind: skips:>plays, skipped:>played\n\
     tag:name  is:starred  has:album  (has: any text or number key)\n\
     is:wished  (songs filling a wish on your wishlist)  wish:\"Album name\"  (those filling that one)\n\
@@ -50,6 +50,7 @@ pub const KEYS: &[(&str, Field)] = &[
     ("length", Field::Length),
     ("size", Field::Size),
     ("added", Field::Imported),
+    ("upgraded", Field::Upgraded),
     ("plays", Field::Plays),
     ("skips", Field::Skips),
     ("played", Field::LastPlayed),

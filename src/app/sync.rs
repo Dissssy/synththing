@@ -435,6 +435,7 @@ impl App {
             if let Err(e) = self.songs.remove_everywhere(&key) {
                 self.status = format!("Couldn't remove a song: {e:#}");
             }
+            self.stats_changed();
             self.refresh_missing();
         }
     }
