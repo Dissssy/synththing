@@ -629,8 +629,11 @@ fn examples_ui(ui: &mut egui::Ui, rules: &Rules, examples: &[Example], names: &[
     ui.weak("For example:");
     for (example, name) in examples.iter().zip(names) {
         // (One line each: the rules' values on the right, the name cut
-        // short to fit what's left.)
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        // short to fit what's left. The line's height is fixed: a bare
+        // right-to-left layout takes all the height left, which grows an
+        // auto-sized window every frame.)
+        let line = egui::vec2(ui.available_width(), ui.spacing().interact_size.y);
+        ui.allocate_ui_with_layout(line, egui::Layout::right_to_left(egui::Align::Center), |ui| {
             for (rule, check) in rules.rules.iter().zip(&example.checks).rev() {
                 let fields = std::iter::once(rule.field).chain(rule.compared_with());
                 let text = match rule.field.kind() {
