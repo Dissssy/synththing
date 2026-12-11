@@ -46,6 +46,7 @@ mod palette;
 mod previews;
 mod library;
 mod lookup;
+mod manual_match;
 mod background;
 mod groupings;
 mod hub_grant;

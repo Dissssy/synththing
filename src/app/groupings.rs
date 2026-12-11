@@ -1047,8 +1047,7 @@ impl App {
             return tracks;
         };
         let facts: Vec<Facts> = group.songs.iter().filter_map(|key| self.songs.get_by_key(key)).map(Facts::of).collect();
-        let on_it: Vec<Facts> = facts.into_iter().filter(|f| f.release() == Some(release.id.as_str())).collect();
-        let missing: Vec<Track> = crate::lookup::known::missing(&release, &on_it)
+        let missing: Vec<Track> = crate::lookup::known::missing(&release, &facts)
             .into_iter()
             .map(|i| (i, &release.tracks[i]))
             .map(|(i, t)| Track {

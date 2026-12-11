@@ -21,16 +21,20 @@ const SAME_TITLE: f64 = 0.9;
 /// come in together, in one import (seconds).
 pub(super) const BATCH_GAP: i64 = 10 * 60;
 
-/// The tracks of `release` (by index) that none of `on_it` (the songs
-/// matched to it) is: by its recording, or by its disc and place.
-pub fn missing(release: &Release, on_it: &[Facts]) -> Vec<usize> {
+/// The tracks of `release` (by index) that none of `songs` is: by its
+/// recording (whatever edition the song's matched to), or, for those
+/// matched to this release, by its disc and place.
+pub fn missing(release: &Release, songs: &[Facts]) -> Vec<usize> {
     (0..release.tracks.len())
         .filter(|&t| {
             let track = &release.tracks[t];
             let recorded = |f: &Facts| track.recording.is_some() && f.recording() == track.recording.as_deref();
-            let placed =
-                |f: &Facts| f.number(Field::Disc).unwrap_or(1.0) as u32 == track.disc && f.number(Field::Track).map(|n| n as u32) == Some(track.position);
-            !on_it.iter().any(|f| recorded(f) || placed(f))
+            let placed = |f: &Facts| {
+                f.release() == Some(release.id.as_str())
+                    && f.number(Field::Disc).unwrap_or(1.0) as u32 == track.disc
+                    && f.number(Field::Track).map(|n| n as u32) == Some(track.position)
+            };
+            !songs.iter().any(|f| recorded(f) || placed(f))
         })
         .collect()
 }
@@ -85,14 +89,19 @@ impl<'s> Loose<'s> {
 
 /// The songs of `store` that could be `release`'s track `t` (by index),
 /// for a person to pick from: those not on it, the likeliest first (by
-/// title, then the other clues `fits_track` takes).
+/// title, then the other clues `fits_track` takes). A song matched to it
+/// but lined up with none of its tracks is one of them.
 pub fn candidates(store: &SongStore, release: &Release, t: usize) -> Vec<String> {
     let batches = batches(store);
     let on_it: Vec<&str> = store.known().filter(|(_, song)| Facts::of(song).release() == Some(release.id.as_str())).map(|(key, _)| key).collect();
     let album_batches: Vec<usize> = on_it.iter().filter_map(|k| batches.get(k).copied()).collect();
+    let lined_up = |song: &song_store::Song| {
+        let facts = Facts::of(song);
+        facts.release() == Some(release.id.as_str()) && facts.recording().is_some_and(|r| release.tracks.iter().any(|t| t.recording.as_deref() == Some(r)))
+    };
     let mut scored: Vec<(f64, &str)> = store
         .known()
-        .filter(|(key, song)| !store.is_blocked(key) && !super::is_midi(&song.name) && !on_it.contains(key))
+        .filter(|(key, song)| !store.is_blocked(key) && !super::is_midi(&song.name) && !lined_up(song))
         .map(|(key, song)| {
             let song = Loose::of(key, song, &Facts::of(song), &batches);
             let (title, clues) = clues(&song, release, t, &album_batches);
