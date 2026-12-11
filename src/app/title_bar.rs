@@ -114,8 +114,10 @@ impl App {
             self.native_frame = Some(native);
             ctx.send_viewport_cmd(ViewportCommand::Decorations(native));
         }
-        if !native {
-            resize_edges(ctx);
+        if !native
+            && let Some(direction) = resize_edges(ctx)
+        {
+            self.os_drag(ctx, ViewportCommand::BeginResize(direction));
         }
     }
 
@@ -145,7 +147,7 @@ impl App {
                         let maximized = ui.ctx().input(|i| i.viewport().maximized.unwrap_or(false));
                         ui.ctx().send_viewport_cmd(ViewportCommand::Maximized(!maximized));
                     } else if grip.drag_started() {
-                        ui.ctx().send_viewport_cmd(ViewportCommand::StartDrag);
+                        self.os_drag(ui.ctx(), ViewportCommand::StartDrag);
                     }
                 }
             });
@@ -380,12 +382,12 @@ fn window_buttons_ui(ui: &mut egui::Ui) {
 
 /// Resize the window from within `EDGE` of its sides and corners, as its
 /// frame would (not while maximized or fullscreen).
-fn resize_edges(ctx: &egui::Context) {
+fn resize_edges(ctx: &egui::Context) -> Option<ResizeDirection> {
     let (maximized, fullscreen) = ctx.input(|i| (i.viewport().maximized.unwrap_or(false), i.viewport().fullscreen.unwrap_or(false)));
     if maximized || fullscreen {
-        return;
+        return None;
     }
-    let Some(pointer) = ctx.input(|i| i.pointer.hover_pos()) else { return };
+    let pointer = ctx.input(|i| i.pointer.hover_pos())?;
     let window = ctx.viewport_rect();
     let (left, right) = (pointer.x - window.left() < EDGE, window.right() - pointer.x < EDGE);
     let (top, bottom) = (pointer.y - window.top() < EDGE, window.bottom() - pointer.y < EDGE);
@@ -398,7 +400,7 @@ fn resize_edges(ctx: &egui::Context) {
         (_, true, ..) => ResizeDirection::East,
         (_, _, true, _) => ResizeDirection::North,
         (.., true) => ResizeDirection::South,
-        _ => return,
+        _ => return None,
     };
     ctx.set_cursor_icon(match direction {
         ResizeDirection::North => egui::CursorIcon::ResizeNorth,
@@ -410,7 +412,29 @@ fn resize_edges(ctx: &egui::Context) {
         ResizeDirection::NorthWest => egui::CursorIcon::ResizeNorthWest,
         ResizeDirection::SouthWest => egui::CursorIcon::ResizeSouthWest,
     });
-    if ctx.input(|i| i.pointer.primary_pressed()) {
-        ctx.send_viewport_cmd(ViewportCommand::BeginResize(direction));
+    ctx.input(|i| i.pointer.primary_pressed()).then_some(direction)
+}
+
+impl App {
+    /// Hand moving or resizing the window (`StartDrag`, `BeginResize`) to
+    /// the system. On Windows, first tell winit any earlier one is over:
+    /// it refuses a new one until the system has said the last one ended
+    /// (`WM_EXITSIZEMOVE`), which never comes when the system didn't start
+    /// it (a click without a drag, a maximized or hidden window; winit
+    /// #4821), and then the window could never be dragged or resized again.
+    pub(super) fn os_drag(&self, ctx: &egui::Context, command: ViewportCommand) {
+        #[cfg(windows)]
+        if let Some(hwnd) = self.api.window {
+            use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+            use windows::Win32::UI::WindowsAndMessaging::{SendMessageW, WM_EXITSIZEMOVE};
+            // (Where winit says the button went up, if it was stuck: the
+            // pointer, in the window's pixels.)
+            let at = ctx.input(|i| i.pointer.hover_pos().map(|p| p * i.pixels_per_point())).unwrap_or_default();
+            let lparam = (at.x as i16 as u16 as isize) | ((at.y as i16 as u16 as isize) << 16);
+            // SAFETY: the window's own HWND, on the thread that runs its
+            // messages; winit's handler for it only resets its own state.
+            unsafe { SendMessageW(HWND(hwnd as *mut std::ffi::c_void), WM_EXITSIZEMOVE, Some(WPARAM(0)), Some(LPARAM(lparam))) };
+        }
+        ctx.send_viewport_cmd(command);
     }
 }
