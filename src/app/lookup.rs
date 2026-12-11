@@ -45,6 +45,8 @@ pub(super) struct LookupState {
     refresh_failed: HashMap<String, Instant>,
     /// How many artists have been asked for (so Clean up's made anew).
     pub artists_asked: u64,
+    /// A song being matched by hand, in Song info.
+    pub manual: Option<super::manual_match::Manual>,
 }
 
 impl App {
@@ -326,6 +328,10 @@ impl App {
                 self.lookup.idle_until = None;
             }
         }
+        let lookups = self.config.online_lookup && build_info::online(build_info::Online::Lookup);
+        if lookups {
+            self.manual_match_ui(ui, &key);
+        }
         let Some(online) = online else {
             return;
         };
@@ -338,7 +344,6 @@ impl App {
         };
         ui.add_space(4.0);
         let mut wrong = false;
-        let lookups = self.config.online_lookup && build_info::online(build_info::Online::Lookup);
         let mut wish = super::wishlist::album_ask(&self.songs, &self.lookup.kept, &self.wishlist.list, lookups, &[key.clone()]);
         let artist = self.songs.get_by_key(&key).and_then(|song| Facts::of(song).items(Field::Artist).into_iter().next().map(|a| a.into_owned()));
         let mut more = artist.as_deref().and_then(|a| super::wishlist::artist_ask(&self.songs, &self.lookup.kept, &self.wishlist.list, a, &[key.clone()]));

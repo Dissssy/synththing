@@ -40,6 +40,8 @@ const EDITIONS: u8 = 25;
 const HITS: u8 = 10;
 /// How many releases' track lists are fetched at most, for one album.
 const FETCHED: usize = 4;
+/// How many recordings a song might be are shown to pick from.
+const CANDIDATES: usize = 8;
 /// The least time between two requests.
 const PACE: Duration = Duration::from_millis(1100);
 /// How long an answer is kept before it's asked for again.
@@ -177,6 +179,17 @@ impl MusicBrainz {
             }
             Some(_) => Ok(Outcome::Unsure(picked.iter().take(FETCHED).map(|(_, r)| self.release(&r.id, fresh).map(|e| converted(&e))).collect::<Result<_>>()?)),
         }
+    }
+
+    /// What `song` might be, found by `query` (words, as the wishlist's
+    /// search box takes them), the likeliest first
+    /// (`matching::candidates`): asked anew, for a person to pick from.
+    pub fn candidates(&mut self, song: &matching::Song, query: &str) -> Result<Vec<matching::Candidate>> {
+        let Some(query) = Query::Words(query.to_string()).lucene(&["recording"], &["artist"]) else {
+            return Ok(Vec::new());
+        };
+        let hits: Vec<Hit> = self.search_recordings(query, true)?.iter().map(hit).collect();
+        Ok(matching::candidates(song, &hits, CANDIDATES))
     }
 
     /// Albums named like `query` or by an artist named like it, for the
@@ -621,6 +634,8 @@ fn hit(recording: &Recording) -> Hit {
             };
             HitRelease {
                 id: r.id.clone(),
+                group: group.map(|g| g.id.clone()),
+                title: r.title.clone(),
                 official: r.status == Some(ReleaseStatus::Official),
                 kind,
                 date: r.date.as_ref().map(|d| d.0.clone()).filter(|d| !d.is_empty()),

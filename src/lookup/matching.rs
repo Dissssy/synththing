@@ -381,6 +381,9 @@ pub struct Hit {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct HitRelease {
     pub id: String,
+    /// Its release group (the album, whatever its edition).
+    pub group: Option<String>,
+    pub title: String,
     pub official: bool,
     /// What it is, those to take first first: an album (0), a single (1),
     /// an EP (2), anything else (3), a compilation (`COMPILATION`).
@@ -424,6 +427,66 @@ pub fn pick_recording<'h>(song: &Song, hits: &'h [Hit]) -> Vec<(usize, &'h HitRe
     let mut seen = HashSet::new();
     picked.retain(|(_, r)| seen.insert(&r.id));
     picked
+}
+
+/// A recording that a song might be, on one of its albums, for a person
+/// to pick from (`candidates`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Candidate {
+    pub recording: String,
+    pub title: String,
+    /// Its artists, as they read.
+    pub artist: String,
+    /// Seconds.
+    pub length: Option<f64>,
+    pub release: String,
+    pub album: String,
+    pub date: Option<String>,
+}
+
+/// What `song` might be, of `hits`, the likeliest first, at most `most`
+/// of them: those named most like it (the same version), by its artist
+/// and as long as it first; each recording on each of its albums (one
+/// edition of each: an official album first, then the earliest).
+/// Unlike `pick_recording`, none is left out: a person picks.
+pub fn candidates(song: &Song, hits: &[Hit], most: usize) -> Vec<Candidate> {
+    let ours: Vec<&str> = song.artist.as_deref().map_or_else(Vec::new, |a| a.split([',', '&', ';', '/']).map(str::trim).filter(|n| !n.is_empty()).collect());
+    let score = |hit: &Hit| {
+        let title = similar(&song.title, &hit.title);
+        let version = if versions(&song.title) == versions(&hit.title) { 0.3 } else { 0.0 };
+        let artist = if hit.artists.iter().any(|a| ours.iter().any(|o| similar(o, a) >= 0.9)) { 0.3 } else { 0.0 };
+        let length = match (song.length, hit.length) {
+            (Some(a), Some(b)) if same_length(a, b) => 0.2,
+            _ => 0.0,
+        };
+        title + version + artist + length
+    };
+    let mut ranked: Vec<(f64, &Hit)> = hits.iter().map(|hit| (score(hit), hit)).collect();
+    ranked.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let mut seen = HashSet::new();
+    let mut found = Vec::new();
+    for (_, hit) in ranked {
+        let mut releases: Vec<&HitRelease> = hit.releases.iter().collect();
+        releases.sort_by_key(|r| (r.kind, !r.official, r.date.clone().unwrap_or_else(|| "9999".into())));
+        for release in releases {
+            if !seen.insert((hit.recording.as_str(), release.group.as_deref().unwrap_or(&release.id))) {
+                continue;
+            }
+            found.push(Candidate {
+                recording: hit.recording.clone(),
+                title: hit.title.clone(),
+                artist: hit.artists.join(", "),
+                length: hit.length,
+                release: release.id.clone(),
+                album: release.title.clone(),
+                date: release.date.clone(),
+            });
+            if found.len() == most {
+                return found;
+            }
+        }
+    }
+    found
 }
 
 /// An album's name to search by: without its bracketed parts ("(Deluxe
@@ -658,7 +721,7 @@ mod tests {
     #[test]
     fn a_loose_song_is_its_album_version() {
         let ours = Song { key: "k".into(), title: "Feather".into(), artist: Some("Nujabes; Cise Starr".into()), length: Some(175.0), ..Song::default() };
-        let release = |id: &str, kind, date: &str| HitRelease { id: id.into(), official: true, kind, date: Some(date.into()) };
+        let release = |id: &str, kind, date: &str| HitRelease { id: id.into(), official: true, kind, date: Some(date.into()), ..HitRelease::default() };
         let hit = |recording: &str, title: &str, length| Hit {
             recording: recording.into(),
             title: title.into(),
@@ -671,5 +734,44 @@ mod tests {
         assert_eq!(picked(&ours), [(2, "c1-album"), (2, "c1-best-of")]);
         assert_eq!(picked(&Song { artist: Some("Someone Else".into()), ..ours.clone() }), []);
         assert_eq!(picked(&Song { artist: None, ..ours }), [], "no artist: too loose to tell");
+    }
+
+    #[test]
+    fn candidates_are_the_likeliest_first_one_edition_each() {
+        let ours = Song {
+            key: "k".into(),
+            title: "For River \u{2013} Piano (Sarah & Tommy's Version)".into(),
+            artist: Some("Kan Gao".into()),
+            length: Some(178.0),
+            ..Song::default()
+        };
+        let release = |id: &str, group: &str, kind, date: &str| HitRelease {
+            id: id.into(),
+            group: Some(group.into()),
+            title: format!("album {group}"),
+            official: true,
+            kind,
+            date: Some(date.into()),
+        };
+        let hits = [
+            Hit {
+                recording: "cover".into(),
+                title: "For River (Sarah & Tommy\u{2019}s Version) (From \u{201c}To The Moon\u{201d})".into(),
+                artists: vec!["Pixel Mixers".into()],
+                length: Some(206.0),
+                releases: vec![release("t", "tranquility", 0, "2021")],
+            },
+            Hit {
+                recording: "ost".into(),
+                title: "For River \u{2013} Piano (Sarah & Tommy\u{2019}s version)".into(),
+                artists: vec!["Kan R. Gao".into(), "Kan Gao".into()],
+                length: Some(178.1),
+                releases: vec![release("steam", "moon", 0, "2012-09-07"), release("bandcamp", "moon", 0, "2011-11-04"), release("best", "best", 4, "2015")],
+            },
+        ];
+        let found: Vec<(String, String)> = candidates(&ours, &hits, 8).into_iter().map(|c| (c.recording, c.release)).collect();
+        let pair = |a: &str, b: &str| (a.to_string(), b.to_string());
+        assert_eq!(found, [pair("ost", "bandcamp"), pair("ost", "best"), pair("cover", "t")]);
+        assert_eq!(candidates(&ours, &hits, 1).len(), 1);
     }
 }
