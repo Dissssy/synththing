@@ -427,7 +427,7 @@ impl App {
         {
             let drag = ui.interact(line.with_max_x(buttons_left - 4.0), egui::Id::unique("mini_drag"), egui::Sense::drag());
             if drag.drag_started() {
-                ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
+                self.os_drag(&ctx, egui::ViewportCommand::StartDrag);
             }
         }
 
