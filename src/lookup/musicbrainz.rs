@@ -19,7 +19,8 @@ use musicbrainz_rs::entity::recording::Recording;
 use musicbrainz_rs::entity::release::{Release as Entity, ReleaseStatus};
 use musicbrainz_rs::entity::relations::RelationContent;
 use musicbrainz_rs::entity::release_group::{ReleaseGroup, ReleaseGroupPrimaryType, ReleaseGroupSecondaryType};
-use musicbrainz_rs::entity::search::SearchResult;
+use musicbrainz_rs::APIPath;
+use musicbrainz_rs::entity::search::Searchable;
 use musicbrainz_rs::entity::BrowseResult;
 use musicbrainz_rs::prelude::*;
 use serde::Serialize;
@@ -126,6 +127,18 @@ impl MusicBrainz {
         *last = Some(Instant::now());
     }
 
+    /// The hits of a search for `query` (Lucene), asked now. A failure is
+    /// logged, with the query, as well as returned.
+    fn ask<T: Search + Searchable + APIPath + DeserializeOwned + Clone + Sync>(&mut self, query: &str) -> Result<Vec<T>> {
+        match T::search(sent(query)).limit(HITS).execute_with_client(&self.client) {
+            Ok(found) => Ok(found.entities),
+            Err(e) => {
+                log::warn!("couldn't search MusicBrainz for {query:?}: {e}");
+                Err(e).context("searching MusicBrainz")
+            }
+        }
+    }
+
     /// The hits of a search for `query`: kept, unless `fresh`.
     fn search(&mut self, query: String, fresh: bool) -> Result<Vec<Entity>> {
         let name = crate::library::hex(&sha2::Sha256::digest(query.as_bytes())[..16]);
@@ -133,9 +146,9 @@ impl MusicBrainz {
             return Ok(hits);
         }
         self.wait_turn();
-        let found: SearchResult<Entity> = Entity::search(query).limit(HITS).execute_with_client(&self.client).context("searching MusicBrainz")?;
-        self.cache.put("search", &name, &found.entities);
-        Ok(found.entities)
+        let found: Vec<Entity> = self.ask(&query)?;
+        self.cache.put("search", &name, &found);
+        Ok(found)
     }
 
     /// The hits of a search for recordings by `query`: kept, unless
@@ -146,9 +159,9 @@ impl MusicBrainz {
             return Ok(hits);
         }
         self.wait_turn();
-        let found: SearchResult<Recording> = Recording::search(query).limit(HITS).execute_with_client(&self.client).context("searching MusicBrainz")?;
-        self.cache.put("recording-search", &name, &found.entities);
-        Ok(found.entities)
+        let found: Vec<Recording> = self.ask(&query)?;
+        self.cache.put("recording-search", &name, &found);
+        Ok(found)
     }
 
     /// What a song on no album (`album`'s one song) is
@@ -222,10 +235,9 @@ impl MusicBrainz {
             Some(hits) => hits,
             None => {
                 self.wait_turn();
-                let found: SearchResult<ArtistEntity> =
-                    ArtistEntity::search(query).limit(HITS).execute_with_client(&self.client).context("searching MusicBrainz")?;
-                self.cache.put("artist-search", &name, &found.entities);
-                found.entities
+                let found: Vec<ArtistEntity> = self.ask(&query)?;
+                self.cache.put("artist-search", &name, &found);
+                found
             }
         };
         Ok(hits.iter().map(artist_wish).collect())
@@ -590,6 +602,15 @@ fn song_wish(recording: &Recording) -> Wish {
     }
 }
 
+/// `query` as sent: percent-encoded for the URL beforehand, since the
+/// client's own encoding leaves `&`, `+` and `%` as they are (so "Simon &
+/// Garfunkel" would end the query at the `&`). What's encoded here it
+/// leaves alone.
+fn sent(query: &str) -> String {
+    const SENT: &percent_encoding::AsciiSet = &percent_encoding::NON_ALPHANUMERIC.remove(b'-').remove(b'.').remove(b'_').remove(b'~');
+    percent_encoding::utf8_percent_encode(query, SENT).to_string()
+}
+
 /// `text` as a Lucene phrase.
 fn quoted(text: &str) -> String {
     format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\""))
@@ -794,6 +815,16 @@ mod tests {
         assert_eq!(Asked::parse(r#"x "unclosed"#).anywhere, ["x", r#""unclosed""#]);
         assert_eq!(Asked::parse("artist:Tool").query(&["artist", "alias"], &[]), "(artist:Tool OR alias:Tool)");
         assert!(Asked::parse(r#" "" artist: OR "#).is_empty());
+    }
+
+    #[test]
+    fn queries_are_sent_whole() {
+        let query = Asked::parse("Simon & Garfunkel 100% C++ #1").query(&["recording"], &["artist"]);
+        let request = Recording::search(sent(&query)).limit(HITS).as_api_request(&MusicBrainzClient::default()).unwrap();
+        let params = request.uri().query().unwrap().split('&').collect::<Vec<_>>();
+        assert_eq!(params.len(), 3, "{params:?}");
+        let sent = params.iter().find_map(|p| p.strip_prefix("query=")).unwrap();
+        assert_eq!(percent_encoding::percent_decode_str(sent).decode_utf8().unwrap(), query);
     }
 
     #[test]
